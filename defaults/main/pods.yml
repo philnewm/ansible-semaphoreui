@@ -1,0 +1,102 @@
+---
+
+semaphore_web:
+  apiVersion: v1
+  kind: Pod
+  metadata:
+    name: semaphore
+  spec:
+    restartPolicy: Always
+    containers:
+      - name: semaphore
+        image: "{{ semaphore_image }}"
+        securityContext:
+          runAsUser: "{{ semaphore_user_id_map.semaphore.uid }}"
+          runAsGroup: "{{ semaphore_user_id_map.semaphore.gid }}"
+        ports:
+          - containerPort: "{{ semaphore_ports.web_port.container_port }}"
+            hostPort: "{{ semaphore_ports.web_port.host_port }}"
+            hostIP: "{{ semaphore_listening_address }}"
+        livenessProbe:
+          httpGet:
+            scheme: HTTP
+            path: /api/ping
+            port: "{{ semaphore_ports.web_port.container_port }}"
+          initialDelaySeconds: 1800
+          periodSeconds: 15
+          timeoutSeconds: 10
+          failureThreshold: 5
+        envFrom:
+          - configMapRef:
+              name: semaphore-config
+          - secretRef:
+              name: semaphore-secrets
+        volumeMounts:
+          - name: semaphore-data
+            mountPath: "{{ semaphore_volumes.semaphore.data.container_path }}"
+          - name: semaphore-config
+            mountPath: "{{ semaphore_volumes.semaphore.config.container_path }}"
+    volumes:
+      - name: semaphore-data
+        hostPath:
+          path: "{{ semaphore_volumes.semaphore.data.host_path }}"
+          type: Directory
+      - name: semaphore-config
+        hostPath:
+          path: "{{ semaphore_volumes.semaphore.config.host_path }}"
+          type: Directory
+
+semaphore_postgres:
+  apiVersion: v1
+  kind: Pod
+  metadata:
+    name: postgres
+  spec:
+    restartPolicy: Always
+    containers:
+      - name: postgres
+        image: "{{ semaphore_postgres_image }}"
+        securityContext:
+          runAsUser: "{{ semaphore_user_id_map.postgres.uid }}"
+          runAsGroup: "{{ semaphore_user_id_map.postgres.gid }}"
+        env:
+          - name: POSTGRES_DB
+            valueFrom:
+              configMapKeyRef:
+                name: semaphore-config
+                key: POSTGRES_DB
+          - name: POSTGRES_USER
+            valueFrom:
+              configMapKeyRef:
+                name: semaphore-config
+                key: SEMAPHORE_DB_USER
+          - name: POSTGRES_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: semaphore-secrets
+                key: SEMAPHORE_DB_PASS
+        volumeMounts:
+          - name: postgres-data
+            mountPath: "{{ semaphore_volumes.postgres.data.container_path }}"
+        livenessProbe:
+          exec:
+            # Prefer TCP over Unix socket checks
+            command:
+              - /bin/sh
+              - -ec
+              - |
+                pg_isready -q -t 2 \
+                  -h 127.0.0.1 \
+                  -d "$POSTGRES_DB" \
+                  -U "$POSTGRES_USER"
+          initialDelaySeconds: 90  # required for ci
+          periodSeconds: 10
+          timeoutSeconds: 10
+          failureThreshold: 5
+    volumes:
+      - name: postgres-data
+        hostPath:
+          path: "{{ semaphore_volumes.postgres.data.host_path }}"
+          type: Directory
+
+...

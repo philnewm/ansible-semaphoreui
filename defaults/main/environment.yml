@@ -1,0 +1,29 @@
+---
+
+# https://semaphoreui.com/docs/reference/configuration
+# https://github.com/semaphoreui/semaphore/blob/develop/deployment/docker/server/server-wrapper
+semaphore_config:
+  SEMAPHORE_DB_USER: semaphore
+  POSTGRES_DB: semaphore
+  SEMAPHORE_DB_HOST: postgres
+  SEMAPHORE_DB_PORT: "5432"
+  SEMAPHORE_DB_DIALECT: postgres
+  SEMAPHORE_DB: semaphore
+
+  SEMAPHORE_PLAYBOOK_PATH: /tmp/semaphore/
+  SEMAPHORE_CONFIG_PATH: "{{ semaphore_volumes.semaphore.config.container_path }}"
+  SEMAPHORE_ADMIN_NAME: admin
+  SEMAPHORE_ADMIN_EMAIL: admin@localhost
+  SEMAPHORE_ADMIN: admin
+  SEMAPHORE_LDAP_ACTIVATED: "no"
+  TZ: UTC
+
+semaphore_pod_config_map:
+  apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: semaphore-config
+  data:
+    "{{ semaphore_config }}"
+
+...

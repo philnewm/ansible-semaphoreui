@@ -1,4 +1,103 @@
 ---
 
+- name: Authenticate with Semaphore
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/auth/login"
+    method: POST
+    body_format: json
+    body:
+      auth: "{{ semaphore_config.SEMAPHORE_ADMIN_NAME }}"
+      password: "{{ semaphore_admin_password }}"
+    headers:
+      Accept: application/json
+    status_code: 204
+    return_content: true
+    use_proxy: false
+  register: semaphore_login
+  no_log: true
+
+- name: Generate Semaphore API token
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/user/tokens"
+    method: POST
+    headers:
+      Accept: application/json
+      Cookie: "{{ semaphore_login.cookies_string }}"
+    status_code: 201
+    return_content: true
+    use_proxy: false
+  register: semaphore_token_response
+  no_log: true
+
+- name: Store Semaphore API token
+  ansible.builtin.set_fact:
+    semaphore_api_token: "{{ semaphore_token_response.json.id }}"
+  no_log: true
+
+- name: Get existing Semaphore projects
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/projects"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ semaphore_api_token }}"
+      Accept: application/json
+    status_code: 200
+    return_content: true
+    use_proxy: false
+  register: semaphore_projects
+  no_log: true
+
+- name: Find existing Semaphore project
+  ansible.builtin.set_fact:
+    semaphore_existing_project: >-
+      {{
+        semaphore_projects.json
+        | selectattr('name', 'equalto', "test_project")
+        | list
+        | first
+        | default({})
+      }}
+
+- name: Create Semaphore project
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/projects"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ semaphore_api_token }}"
+      Content-Type: application/json
+      Accept: application/json
+    body_format: json
+    body:
+      name: "test_project"
+      alert: true
+      max_parallel_tasks: 5
+      demo: false
+    status_code: 201
+    return_content: true
+    use_proxy: false
+  register: semaphore_project_create
+  when: semaphore_existing_project | length == 0
+  no_log: true
+
+- name: Debug project creation
+  when: semaphore_project_create.status | default(201) != 201
+  ansible.builtin.debug:
+    var: semaphore_project_create
+
+- name: Set Semaphore project ID
+  ansible.builtin.set_fact:
+    semaphore_project_id: >-
+      {{
+        semaphore_existing_project.id
+        if semaphore_existing_project | length > 0
+        else semaphore_project_create.json.id
+      }}
+
+- name: Display Semaphore project information
+  ansible.builtin.debug:
+    msg:
+      - "Project: test_project"
+      - "Project ID: {{ semaphore_project_id }}"
+
 
 ...

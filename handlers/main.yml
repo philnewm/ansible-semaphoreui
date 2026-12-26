@@ -1,3 +1,17 @@
 ---
 
+- name: Restart semaphore
+  become: true
+  become_user: "{{ semaphore_user }}"
+  vars:
+    ansible_become_user: "{{ semaphore_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ semaphore_uid }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ semaphore_uid }}/bus"
+  ansible.builtin.systemd_service:
+    name: "{{ semaphore_container_name }}.service"
+    scope: user
+    state: restarted
+    daemon_reload: true
+
 ...

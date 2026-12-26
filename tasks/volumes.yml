@@ -1,0 +1,72 @@
+---
+
+- name: Read rootless uid mapping
+  become: true
+  become_user: "{{ semaphore_user }}"
+  ansible.builtin.command:
+    argv:
+      - podman
+      - unshare
+      - cat
+      - /proc/self/uid_map
+  register: semaphore_uid_map
+  changed_when: false
+
+- name: Read rootless gid mapping
+  become: true
+  become_user: "{{ semaphore_user }}"
+  ansible.builtin.command:
+    argv:
+      - podman
+      - unshare
+      - cat
+      - /proc/self/gid_map
+  register: semaphore_gid_map
+  changed_when: false
+
+- name: Validate rootless ID mapping
+  ansible.builtin.assert:
+    that:
+      - semaphore_uid_map.stdout_lines | length == 2
+      - semaphore_gid_map.stdout_lines | length == 2
+      - semaphore_uid_map.stdout_lines[0].split()[0] == '0'
+      - semaphore_gid_map.stdout_lines[0].split()[0] == '0'
+      - semaphore_uid_map.stdout_lines[0].split()[2] == '1'
+      - semaphore_gid_map.stdout_lines[0].split()[2] == '1'
+      - semaphore_uid_map.stdout_lines[1].split()[0] == '1'
+      - semaphore_gid_map.stdout_lines[1].split()[0] == '1'
+    fail_msg: Unexpected rootless Podman user namespace mapping.
+    quiet: true
+
+- name: Set rootless id offsets
+  ansible.builtin.set_fact:
+    semaphore_root_uid: "{{ semaphore_uid_map.stdout_lines[0].split()[1] | int }}"
+    semaphore_root_gid: "{{ semaphore_gid_map.stdout_lines[0].split()[1] | int }}"
+    semaphore_subuid: "{{ semaphore_uid_map.stdout_lines[1].split()[1] | int }}"
+    semaphore_subgid: "{{ semaphore_gid_map.stdout_lines[1].split()[1] | int }}"
+
+- name: Set owner and group
+  vars:
+    uid: "{{ semaphore_root_uid if item.value.uid == 0 else (semaphore_subuid | int) + item.value.uid - 1 }}"
+    gid: "{{ semaphore_root_gid if item.value.gid == 0 else (semaphore_subgid | int) + item.value.gid - 1 }}"
+  loop: "{{ semaphore_user_id_map | dict2items }}"
+  ansible.builtin.set_fact:
+    semaphore_host_id_map: >-
+      {{
+        semaphore_host_id_map | default({}) | combine({
+          item.key: {
+            'uid': uid,
+            'gid': gid
+          }
+        })
+      }}
+
+- name: Prepare container volumes
+  ansible.builtin.include_tasks:
+    file: prepare_volumes.yml
+  loop: "{{ semaphore_volumes | dict2items }}"
+  loop_control:
+    loop_var: container
+    label: "{{ container.key }}"
+
+...

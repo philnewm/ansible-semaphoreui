@@ -1,0 +1,65 @@
+---
+
+state: present
+
+semaphore_vars_file: null
+semaphore_user: srv_semaphore
+semaphore_user_home: "/var/lib/{{ semaphore_user }}"
+semaphore_quadlet_dir: "{{ semaphore_user_home }}/.config/containers/systemd"
+semaphore_service_dir: "{{ semaphore_user_home }}/semaphore_service"
+semaphore_user_systemd_dir: "{{ semaphore_user_home }}/.config/systemd/user"
+semaphore_image: "docker.io/semaphoreui/semaphore:v2.20.26"
+semaphore_postgres_image: "docker.io/postgres:14"
+semaphore_container_name: "semaphore"
+semaphore_configure_firewalld: true
+semaphore_listening_address: "0.0.0.0"
+semaphore_post_tasks: null
+semaphore_url: "http://localhost:{{ semaphore_ports.web_port.host_port }}"
+semaphore_python_packages:
+  - jmespath
+  - pulp-cli
+  - pulp-cli-deb
+  - pynetbox
+semaphore_ports:
+  web_port:
+    host_port: 3000
+    container_port: 3000
+    protocol: tcp
+semaphore_user_id_map:
+  semaphore:
+    uid: 1001
+    gid: 0
+  postgres:
+    uid: 70
+    gid: 70
+semaphore_volume_parent_dir_perm: "0750"
+semaphore_volumes:
+  semaphore:
+    data:
+      host_path: "{{ semaphore_service_dir }}/data"
+      container_path: "/var/lib/semaphore"
+      owner: "semaphore"
+      group: "semaphore"
+      permissions: "0700"
+      options: [rw]
+    config:
+      host_path: "{{ semaphore_service_dir }}/config"
+      container_path: "/etc/semaphore"
+      owner: "semaphore"
+      group: "semaphore"
+      permissions: "0700"
+      options: [rw]
+  postgres:
+    data:
+      host_path: "{{ semaphore_service_dir }}/postgres"
+      container_path: "/var/lib/postgresql/data"
+      owner: "postgres"
+      group: "postgres"
+      permissions: "0700"
+      options: [rw]
+
+semaphore_pods:
+  - "{{ semaphore_postgres }}"
+  - "{{ semaphore_web }}"
+
+...
