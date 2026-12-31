@@ -2,6 +2,7 @@
 
 collections:
   - community.general
+  - ansible.posix
 
-# roles:
-#   - name: <role.name>
+roles:
+  - name: philnewm.podman_rootless_user

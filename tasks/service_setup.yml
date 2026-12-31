@@ -1,0 +1,189 @@
+---
+
+- name: Ensure .config/systemd/user directory exists
+  become: true
+  ansible.builtin.file:
+    path: "{{ semaphore_quadlet_dir }}"
+    state: directory
+    owner: "{{ semaphore_user }}"
+    group: "{{ semaphore_user }}"
+    mode: "0700"
+
+- name: "Look up entry in passwd for user {{ semaphore_user }}"
+  become: true
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ semaphore_user }}"
+
+- name: Set semaphore user uid
+  ansible.builtin.set_fact:
+    semaphore_uid: "{{ ansible_facts.getent_passwd[semaphore_user][1] }}"
+
+- name: Validate semaphore ConfigMap values
+  loop: "{{ semaphore_config | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  ansible.builtin.assert:
+    that:
+      - item.value is string
+    fail_msg: "ConfigMap value {{ item.key }} must be a string."
+    quiet: true
+
+- name: Write config map
+  become: true
+  ansible.builtin.copy:
+    content: "{{ semaphore_pod_config_map | ansible.builtin.to_nice_yaml }}"
+    dest: "{{ semaphore_quadlet_dir }}/semaphore-config.yml"
+    owner: "{{ semaphore_user }}"
+    group: "{{ semaphore_user }}"
+    mode: "0640"
+  register: semaphore_configmap_result
+  notify: Restart semaphore
+
+- name: Write requirements file
+  become: true
+  ansible.builtin.copy:
+    content: "{{ semaphore_python_packages | join('\n') }}\n"
+    dest: "{{ semaphore_volumes.semaphore.config.host_path }}/requirements.txt"
+    owner: "{{ semaphore_user }}"
+    group: "{{ semaphore_user }}"
+    mode: "0640"
+  notify: Restart semaphore
+
+- name: Deploy semaphore network quadlet
+  become: true
+  ansible.builtin.copy:
+    content: "{{ semaphore_quadlet_network | community.general.to_ini(no_extra_spaces=true) }}"
+    dest: "{{ semaphore_quadlet_dir }}/semaphore.network"
+    owner: "{{ semaphore_user }}"
+    group: "{{ semaphore_user }}"
+    mode: "0644"
+  notify: Restart semaphore
+
+- name: Deploy semaphore kube quadlet
+  become: true
+  ansible.builtin.copy:
+    content: "{{ semaphore_quadlet_kube | community.general.to_ini(no_extra_spaces=true) }}"
+    dest: "{{ semaphore_quadlet_dir }}/semaphore.kube"
+    owner: "{{ semaphore_user }}"
+    group: "{{ semaphore_user }}"
+    mode: "0640"
+  register: semaphore_kube_result
+  notify: Restart semaphore
+
+- name: Define serialized manifest
+  ansible.builtin.set_fact:
+    semaphore_kube_manifest: >-
+      {{ semaphore_pods
+        | map('to_nice_yaml', indent=2, sort_keys=false, explicit_start=true)
+        | join }}
+
+- name: Deploy semaphore Kubernetes manifest
+  become: true
+  ansible.builtin.copy:
+    content: "{{ semaphore_kube_manifest }}"
+    dest: "{{ semaphore_quadlet_dir }}/semaphore.yml"
+    group: "{{ semaphore_user }}"
+    mode: "0644"
+  notify: Restart semaphore
+
+- name: Manage rootless semaphore service
+  become: true
+  become_user: "{{ semaphore_user }}"
+  vars:
+    # Overriding the become_user task keyword.
+    # Effects even global overrides (like Foreman remote execution)
+    ansible_become_user: "{{ semaphore_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ semaphore_uid }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ semaphore_uid }}/bus"
+  block:
+    - name: Create kube-compatible secret
+      containers.podman.podman_secret:
+        name: semaphore-secrets
+        data: "{{ semaphore_kube_secrets | to_nice_yaml }}"
+        state: present
+      register: kube_secrets
+      notify: Restart semaphore
+      no_log: true
+
+    - name: Pull semaphore container images
+      loop:
+        - "{{ semaphore_image }}"
+        - "{{ semaphore_postgres_image }}"
+      containers.podman.podman_image:
+        name: "{{ item }}"
+        state: present
+
+    - name: Start semaphore network
+      ansible.builtin.systemd_service:
+        name: semaphore-network.service
+        scope: user
+        state: started
+        daemon_reload: true
+
+    - name: Verify semaphore network exists
+      containers.podman.podman_network_info:
+        name: "{{ semaphore_quadlet_network.Network.NetworkName }}"
+      register: semaphore_network_info
+
+    - name: Assert semaphore network exists
+      ansible.builtin.assert:
+        that:
+          - semaphore_network_info.networks | length > 0
+        fail_msg: >-
+          Podman network
+          '{{ semaphore_quadlet_network.Network.NetworkName }}'
+          does not exist.
+        quiet: true
+
+    # creates /var/run/user/<uid>/systemd/generator/semaphore.service
+    - name: Start semaphore
+      ansible.builtin.systemd_service:
+        name: "{{ semaphore_container_name }}.service"
+        scope: user
+        state: started
+        daemon_reload: true
+
+    - name: Collect semaphore startup diagnostics
+      when: lookup('ansible.builtin.env', 'MOLECULE_METRICS') == '1'
+      block:
+        - name: Gather Podman and service information
+          ansible.builtin.command: "{{ item }}"
+          loop:
+            - podman version
+            - podman info --format json
+            - >-
+              systemctl --user show {{ semaphore_container_name }}.service
+              -p Type
+              -p Result
+              -p NRestarts
+              -p TimeoutStartUSec
+              -p ExecMainStartTimestamp
+              -p ActiveEnterTimestamp
+          register: semaphore_diagnostics
+          changed_when: false
+          failed_when: false
+
+        - name: Display service startup information
+          ansible.builtin.debug:
+            var: semaphore_diagnostics.results[2].stdout_lines
+
+        - name: Display Podman storage configuration
+          ansible.builtin.debug:
+            msg: "{{ (semaphore_diagnostics.results[1].stdout | from_json).store.graphDriverName }}"
+          when: semaphore_diagnostics.results[1].rc == 0
+
+- name: Wait for semaphore response
+  ansible.builtin.uri:
+    url: "{{ semaphore_url }}/api/ping"
+    method: GET
+    status_code: 200
+    timeout: 5
+    use_proxy: false
+  register: semaphore_readiness
+  retries: 20
+  delay: 3
+  until: semaphore_readiness.status | default(-1) == 200
+
+...

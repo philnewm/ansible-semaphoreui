@@ -1,0 +1,10 @@
+---
+
+semaphore_quadlet_network:
+  Unit:
+    Description: SemaphoreUI application network
+  Network:
+    NetworkName: semaphore
+    Driver: bridge
+
+...

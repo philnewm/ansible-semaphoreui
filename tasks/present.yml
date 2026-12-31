@@ -1,4 +1,55 @@
 ---
+- name: Include vars file if provided
+  when: semaphore_vars_file != None
+  ansible.builtin.include_vars:
+    file: "{{ semaphore_vars_file }}"
 
+- name: Include rootless user setup
+  become: true
+  ansible.builtin.import_role:
+    name: philnewm.podman_rootless_user
+  vars:
+    podman_rootless_user: "{{ semaphore_user }}"
+    podman_rootless_user_home: "{{ semaphore_user_home }}"
+    system_user: true
+
+- name: Include volumes
+  ansible.builtin.include_tasks:
+    file: volumes.yml
+
+- name: Include semaphore service
+  ansible.builtin.include_tasks:
+    file: service_setup.yml
+
+- name: Configure firwalld
+  become: true
+  when: semaphore_configure_firewalld
+  block:
+    - name: Ensure firewalld is installed
+      ansible.builtin.package:
+        name: firewalld
+        state: present
+
+    - name: Ensure firewalld is running
+      ansible.builtin.systemd_service:
+        name: firewalld
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    - name: Allow incoming semaphore traffic
+      loop: "{{ semaphore_ports | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      ansible.posix.firewalld:
+        port: "{{ item.value.host_port }}/{{ item.value.protocol }}"
+        state: "enabled"
+        permanent: true
+        immediate: true
+
+- name: Include post_tasks
+  when: semaphore_post_tasks != None
+  ansible.builtin.include_tasks:
+    file: "{{ semaphore_post_tasks }}"
 
 ...

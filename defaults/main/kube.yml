@@ -1,0 +1,18 @@
+---
+
+semaphore_quadlet_kube:
+  Unit:
+    Description: semaphore core services
+  Kube:
+    Yaml: semaphore.yml
+    Network: semaphore.network
+    ConfigMap: semaphore-config.yml
+    KubeDownForce: false
+    LogDriver: journald
+  Service:
+    Restart: on-failure
+    TimeoutStartSec: 900
+  Install:
+    WantedBy: default.target
+
+...
